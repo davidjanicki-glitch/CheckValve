@@ -1,0 +1,785 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>US Steel EAF Simulation with Gemini AI</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Orbitron:wght@400;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+            overscroll-behavior: none;
+        }
+        .font-orbitron {
+            font-family: 'Orbitron', sans-serif;
+        }
+        .hmi-button {
+            transition: all 0.2s ease-in-out;
+        }
+        .hmi-button:active:not(.disabled) {
+            transform: scale(0.95);
+            filter: brightness(0.9);
+        }
+        .hmi-button.disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+            background-color: #4b5563;
+        }
+        .status-light {
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+            background-color: #4b5563; /* Gray-600 */
+            transition: background-color 0.3s ease;
+        }
+        .status-light.green { background-color: #22c55e; /* Green-500 */ box-shadow: 0 0 8px #22c55e; }
+        .status-light.yellow { background-color: #eab308; /* Yellow-500 */ box-shadow: 0 0 8px #eab308; }
+        .status-light.red { background-color: #ef4444; /* Red-500 */ box-shadow: 0 0 8px #ef4444; }
+        .status-light.blue { background-color: #0ea5e9; /* Sky-500 */ box-shadow: 0 0 8px #0ea5e9; }
+        
+        /* Modal Styles */
+        .modal-overlay {
+            position: fixed;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background: rgba(0,0,0,0.7);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 1000;
+            opacity: 0;
+            visibility: hidden;
+            transition: opacity 0.3s ease, visibility 0.3s ease;
+        }
+        .modal-overlay.visible {
+            opacity: 1;
+            visibility: visible;
+        }
+        .modal-content {
+            background: #262626; /* neutral-800 */
+            padding: 2rem;
+            border-radius: 1rem;
+            border: 2px solid #525252; /* neutral-600 */
+            width: 90%;
+            max-width: 600px;
+            transform: scale(0.9);
+            transition: transform 0.3s ease;
+        }
+        .modal-overlay.visible .modal-content {
+            transform: scale(1);
+        }
+        .spinner {
+            border: 4px solid rgba(255, 255, 255, 0.3);
+            border-radius: 50%;
+            border-top: 4px solid #0284c7; /* sky-600 */
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body class="bg-neutral-900 text-gray-200 flex flex-col lg:flex-row items-center justify-center min-h-screen p-4 overflow-hidden">
+
+    <!-- Main Container -->
+    <div class="w-full max-w-7xl mx-auto flex flex-col lg:flex-row gap-4">
+
+        <!-- EAF Visualization -->
+        <div class="flex-grow bg-neutral-800 border-4 border-neutral-700 rounded-xl shadow-2xl overflow-hidden relative">
+            <canvas id="eafCanvas"></canvas>
+            <div id="canvas-overlay" class="absolute top-0 left-0 p-4 text-white pointer-events-none">
+                 <h2 class="font-orbitron text-2xl font-bold text-sky-400" style="text-shadow: 0 0 5px #38bdf8;">EAF-01 STATUS</h2>
+                 <p id="statusText" class="text-lg font-semibold mt-1">STANDBY</p>
+            </div>
+             <div class="absolute bottom-4 right-4 p-4 bg-neutral-900/50 rounded-lg backdrop-blur-sm border border-neutral-700/50 pointer-events-none">
+                <div class="grid grid-cols-2 gap-x-6 gap-y-2">
+                    <span class="font-semibold">Temperature:</span>
+                    <span id="tempDisplay" class="font-orbitron text-xl text-amber-400 text-right">25 °C</span>
+                    <span class="font-semibold">Power:</span>
+                    <span id="powerDisplay" class="font-orbitron text-xl text-sky-400 text-right">0 MW</span>
+                    <span class="font-semibold">Melt Progress:</span>
+                    <span id="progressDisplay" class="font-orbitron text-xl text-lime-400 text-right">0 %</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- HMI Control Panel -->
+        <div class="w-full lg:w-96 flex-shrink-0 bg-neutral-800 border-4 border-neutral-700 rounded-xl shadow-2xl p-6 flex flex-col">
+            <h2 class="text-2xl font-bold text-center mb-4 font-orbitron">CONTROL PANEL</h2>
+
+            <!-- Gemini AI: Scrap Recipe -->
+            <div class="bg-neutral-900/50 p-4 rounded-lg mb-4">
+                <h3 class="font-bold text-lg mb-2 text-orange-500">✨ AI Scrap Recipe</h3>
+                <label for="steelGradeInput" class="text-sm">Desired Steel Grade:</label>
+                <input id="steelGradeInput" type="text" class="w-full bg-neutral-700 rounded p-2 mt-1 mb-2 text-white" placeholder="e.g., High-carbon structural steel">
+                <button id="generateRecipeBtn" class="hmi-button w-full bg-orange-600 hover:bg-orange-500 text-white font-bold py-2 px-4 rounded-lg shadow-md">GENERATE RECIPE</button>
+                <div id="recipeDisplay" class="mt-2 text-sm"></div>
+            </div>
+
+            <!-- Status Indicators -->
+            <div class="grid grid-cols-2 gap-4 mb-4 bg-neutral-900/50 p-4 rounded-lg">
+                <div class="flex items-center gap-2"><div id="status-ready" class="status-light green"></div><span>Ready</span></div>
+                <div class="flex items-center gap-2"><div id="status-charge" class="status-light"></div><span>Charging</span></div>
+                <div class="flex items-center gap-2"><div id="status-melt" class="status-light"></div><span>Melting</span></div>
+                <div class="flex items-center gap-2"><div id="status-tap" class="status-light"></div><span>Tapping</span></div>
+            </div>
+
+            <!-- Actions -->
+            <div class="space-y-3">
+                <button id="chargeBtn" class="hmi-button w-full bg-sky-700 hover:bg-sky-600 text-white font-bold py-3 px-4 rounded-lg shadow-md">1. CHARGE SCRAP</button>
+                <button id="meltBtn" class="hmi-button w-full bg-yellow-600 hover:bg-yellow-500 text-white font-bold py-3 px-4 rounded-lg shadow-md disabled">2. BEGIN MELT</button>
+                <button id="tapBtn" class="hmi-button w-full bg-green-600 hover:bg-green-500 text-white font-bold py-3 px-4 rounded-lg shadow-md disabled">3. TAP STEEL</button>
+                <button id="generateReportBtn" class="hmi-button w-full bg-sky-700 hover:bg-sky-600 text-white font-bold py-3 px-4 rounded-lg shadow-md disabled">✨ GENERATE HEAT REPORT</button>
+                <button id="resetBtn" class="hmi-button w-full bg-red-600 hover:bg-red-500 text-white font-bold py-3 px-4 rounded-lg shadow-md mt-4">RESET SIMULATION</button>
+            </div>
+            
+            <!-- Power Control -->
+            <div class="mt-4">
+                <label for="powerSlider" class="block mb-2 font-bold text-lg">Power Control (MW)</label>
+                <input id="powerSlider" type="range" min="0" max="120" value="0" class="w-full h-3 bg-neutral-700 rounded-lg appearance-none cursor-pointer" disabled>
+            </div>
+            
+            <!-- Log -->
+            <div class="mt-4 flex-grow flex flex-col">
+                <h3 class="font-bold text-lg mb-2">Event Log</h3>
+                <div id="log" class="flex-grow bg-neutral-900/50 rounded-lg p-2 text-sm font-mono overflow-y-auto text-gray-400">
+                    <p>> System Initialized.</p>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal for AI Report -->
+    <div id="reportModal" class="modal-overlay">
+        <div class="modal-content">
+            <h2 class="text-2xl font-bold mb-4 font-orbitron text-sky-400">✨ End-of-Heat AI Report</h2>
+            <div id="modalBody">
+                <!-- Content will be injected here -->
+            </div>
+            <button id="closeModalBtn" class="hmi-button w-full mt-6 bg-neutral-600 hover:bg-neutral-500 text-white font-bold py-2 px-4 rounded-lg">CLOSE</button>
+        </div>
+    </div>
+
+
+    <script>
+        // --- DOM Element References ---
+        const canvas = document.getElementById('eafCanvas');
+        const ctx = canvas.getContext('2d');
+        const parent = canvas.parentElement;
+        const chargeBtn = document.getElementById('chargeBtn');
+        const meltBtn = document.getElementById('meltBtn');
+        const tapBtn = document.getElementById('tapBtn');
+        const resetBtn = document.getElementById('resetBtn');
+        const powerSlider = document.getElementById('powerSlider');
+        const statusText = document.getElementById('statusText');
+        const tempDisplay = document.getElementById('tempDisplay');
+        const powerDisplay = document.getElementById('powerDisplay');
+        const progressDisplay = document.getElementById('progressDisplay');
+        const logEl = document.getElementById('log');
+        const generateRecipeBtn = document.getElementById('generateRecipeBtn');
+        const steelGradeInput = document.getElementById('steelGradeInput');
+        const recipeDisplay = document.getElementById('recipeDisplay');
+        const generateReportBtn = document.getElementById('generateReportBtn');
+        const reportModal = document.getElementById('reportModal');
+        const modalBody = document.getElementById('modalBody');
+        const closeModalBtn = document.getElementById('closeModalBtn');
+
+        // --- Simulation State ---
+        let state = {
+            phase: 'idle', // idle, charging, charged, melting, ready_to_tap, tapping, tapped
+            temperature: 25,
+            power: 0,
+            scrap: {
+                level: 0,
+                particles: [],
+                recipe: null,
+                recipeName: 'Standard Mix'
+            },
+            molten: { steelLevel: 0, slagLevel: 0 },
+            electrodes: { y: 0, targetY: 0 },
+            roof: { angle: 0, targetAngle: 0 },
+            furnace: { tilt: 0, targetTilt: 0 },
+            sparks: [],
+            meltProgress: 0,
+            heatStartTime: null,
+            heatEndTime: null,
+        };
+
+        const MAX_TEMP = 1700;
+        const MELT_TEMP = 1538;
+
+        // --- Gemini API ---
+        const API_KEY = ""; // Kept blank as per instructions
+        const API_URL = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=${API_KEY}`;
+
+        async function callGeminiAPI(payload) {
+            try {
+                const response = await fetch(API_URL, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                if (!response.ok) {
+                    throw new Error(`API Error: ${response.status} ${response.statusText}`);
+                }
+                const result = await response.json();
+                if (result.candidates && result.candidates.length > 0 &&
+                    result.candidates[0].content && result.candidates[0].content.parts &&
+                    result.candidates[0].content.parts.length > 0) {
+                    return result.candidates[0].content.parts[0].text;
+                } else {
+                    console.error("Unexpected API response structure:", result);
+                    if (result.promptFeedback && result.promptFeedback.blockReason) {
+                         throw new Error(`Request blocked: ${result.promptFeedback.blockReason}`);
+                    }
+                    throw new Error("No content found in API response.");
+                }
+            } catch (error) {
+                console.error("Error calling Gemini API:", error);
+                logMessage(`Error: ${error.message}`);
+                throw error;
+            }
+        }
+
+        // --- Utility Functions ---
+        function logMessage(msg) {
+            const p = document.createElement('p');
+            p.textContent = `> ${msg}`;
+            logEl.appendChild(p);
+            logEl.scrollTop = logEl.scrollHeight;
+        }
+
+        function updateStatusLights() {
+            document.querySelectorAll('.status-light').forEach(el => el.className = 'status-light');
+            const phaseMap = {
+                'idle': 'green', 'charged': 'green', 'tapped': 'green',
+                'charging': 'blue',
+                'melting': 'yellow',
+                'ready_to_tap': 'yellow',
+                'tapping': 'blue',
+            };
+            const lightId = phaseMap[state.phase] === 'green' ? 'status-ready' : `status-${state.phase.split('_')[0]}`;
+            const light = document.getElementById(lightId);
+            if(light) light.classList.add(phaseMap[state.phase]);
+        }
+        
+        function updateButtons() {
+            chargeBtn.classList.add('disabled');
+            meltBtn.classList.add('disabled');
+            tapBtn.classList.add('disabled');
+            generateReportBtn.classList.add('disabled');
+            powerSlider.disabled = true;
+
+            if (state.phase === 'idle' || state.phase === 'tapped') {
+                chargeBtn.classList.remove('disabled');
+                generateRecipeBtn.classList.remove('disabled');
+            } else {
+                generateRecipeBtn.classList.add('disabled');
+            }
+
+            if (state.phase === 'charged') meltBtn.classList.remove('disabled');
+            if (state.phase === 'melting') powerSlider.disabled = false;
+            if (state.phase === 'ready_to_tap') tapBtn.classList.remove('disabled');
+            if (state.phase === 'tapped') generateReportBtn.classList.remove('disabled');
+        }
+
+        // --- Drawing Functions (largely unchanged, but modified for recipe) ---
+        function drawFurnace(width, height) {
+            ctx.save();
+            ctx.translate(width / 2, height * 0.95);
+            ctx.rotate(state.furnace.tilt);
+            ctx.translate(-width / 2, -height * 0.95);
+            const shellWidth = width * 0.7;
+            const shellHeight = height * 0.6;
+            const shellX = (width - shellWidth) / 2;
+            const shellY = height - shellHeight - (height * 0.05);
+            // Shell Outer - Updated to neutral gray
+            ctx.fillStyle = '#52525b'; // neutral-500
+            ctx.beginPath();
+            ctx.moveTo(shellX, shellY);
+            ctx.lineTo(shellX + shellWidth, shellY);
+            ctx.lineTo(shellX + shellWidth * 0.95, shellY + shellHeight);
+            ctx.lineTo(shellX + shellWidth * 0.05, shellY + shellHeight);
+            ctx.closePath();
+            ctx.fill();
+            // Refractory Lining
+            const liningThickness = width * 0.03;
+            ctx.fillStyle = '#a16207'; // Yellow-700 (unchanged for realism)
+            ctx.beginPath();
+            ctx.moveTo(shellX + liningThickness, shellY + liningThickness * 0.5);
+            ctx.lineTo(shellX + shellWidth - liningThickness, shellY + liningThickness * 0.5);
+            ctx.lineTo(shellX + shellWidth * 0.95 - liningThickness, shellY + shellHeight - liningThickness * 0.5);
+            ctx.lineTo(shellX + shellWidth * 0.05 + liningThickness, shellY + shellHeight - liningThickness * 0.5);
+            ctx.closePath();
+            ctx.fill();
+            // Tapping Spout
+            ctx.fillStyle = '#52525b'; // neutral-500
+            const spoutWidth = width * 0.1;
+            const spoutHeight = width * 0.05;
+            ctx.fillRect(shellX - spoutWidth, shellY + shellHeight * 0.2, spoutWidth, spoutHeight);
+            ctx.restore();
+        }
+        
+        function drawMoltenPool(width, height) {
+            if (state.molten.steelLevel <= 0) return;
+            ctx.save();
+            ctx.translate(width / 2, height * 0.95);
+            ctx.rotate(state.furnace.tilt);
+            ctx.translate(-width / 2, -height * 0.95);
+            const poolBottomY = height * 0.9;
+            const poolContainerWidth = width * 0.7 - (width * 0.03 * 2);
+            const poolContainerX = (width - poolContainerWidth) / 2;
+            const steelHeight = (height * 0.4) * state.molten.steelLevel;
+            const tempRatio = Math.min(1, (state.temperature - 1000) / (MAX_TEMP - 1000));
+            const r = Math.floor(255);
+            const g = Math.floor(100 + 100 * tempRatio);
+            const b = Math.floor(50 * (1 - tempRatio));
+            ctx.fillStyle = `rgb(${r}, ${g}, ${b})`;
+            ctx.beginPath();
+            ctx.moveTo(poolContainerX, poolBottomY);
+            ctx.lineTo(poolContainerX + poolContainerWidth, poolBottomY);
+            ctx.lineTo(poolContainerX + poolContainerWidth * 0.9, poolBottomY - steelHeight);
+            ctx.lineTo(poolContainerX + poolContainerWidth * 0.1, poolBottomY - steelHeight);
+            ctx.closePath();
+            ctx.fill();
+            const slagHeight = (height * 0.05) * state.molten.slagLevel;
+            ctx.fillStyle = 'rgba(80, 60, 50, 0.8)';
+            ctx.beginPath();
+            ctx.moveTo(poolContainerX + poolContainerWidth * 0.9, poolBottomY - steelHeight);
+            ctx.lineTo(poolContainerX + poolContainerWidth * 0.1, poolBottomY - steelHeight);
+            ctx.lineTo(poolContainerX + poolContainerWidth * 0.15, poolBottomY - steelHeight - slagHeight);
+            ctx.lineTo(poolContainerX + poolContainerWidth * 0.85, poolBottomY - steelHeight - slagHeight);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+        }
+
+        function drawScrap(width, height) {
+            if (state.scrap.level <= 0) return;
+            ctx.save();
+            ctx.translate(width / 2, height * 0.95);
+            ctx.rotate(state.furnace.tilt);
+            ctx.translate(-width / 2, -height * 0.95);
+            const poolBottomY = height * 0.9;
+            const poolContainerWidth = width * 0.7 - (width * 0.03 * 2);
+            const poolContainerX = (width - poolContainerWidth) / 2;
+            const moltenTop = poolBottomY - (height * 0.4) * state.molten.steelLevel - (height * 0.05) * state.molten.slagLevel;
+            state.scrap.particles.forEach(p => {
+                const y = moltenTop - p.y * (height * 0.5 * state.scrap.level);
+                if (y < poolBottomY) {
+                    ctx.fillStyle = p.color;
+                    ctx.fillRect(poolContainerX + p.x * poolContainerWidth, y, p.w, p.h);
+                }
+            });
+            ctx.restore();
+        }
+        
+        function generateScrapParticles() {
+            state.scrap.particles = [];
+            const recipe = state.scrap.recipe;
+            const scrapColors = {
+                'shredded scrap': '#555',
+                'heavy melt': '#777',
+                'pig iron': '#a46e50',
+                'bundles': '#aaa',
+                'turnings': '#888',
+                'default': '#6b7280'
+            };
+
+            let cumulativePercent = 0;
+            const recipeSegments = recipe ? recipe.map(item => {
+                cumulativePercent += item.percentage;
+                return { ...item, end: cumulativePercent / 100 };
+            }) : [{ scrap_type: 'default', percentage: 100, end: 1 }];
+
+            for (let i = 0; i < 200; i++) {
+                const random = Math.random();
+                const segment = recipeSegments.find(s => random <= s.end) || recipeSegments[recipeSegments.length - 1];
+                const colorKey = Object.keys(scrapColors).find(key => segment.scrap_type.toLowerCase().includes(key)) || 'default';
+                
+                state.scrap.particles.push({
+                    x: Math.random() * 0.9 + 0.05,
+                    y: Math.random(),
+                    w: Math.random() * 20 + 5,
+                    h: Math.random() * 20 + 5,
+                    color: scrapColors[colorKey]
+                });
+            }
+            state.scrap.particles.sort((a,b) => a.y - b.y);
+        }
+
+        function drawRoofAndElectrodes(width, height) {
+            ctx.save();
+            const roofPivotX = width * 0.85;
+            const roofPivotY = height * 0.35;
+            ctx.translate(roofPivotX, roofPivotY);
+            ctx.rotate(state.roof.angle);
+            ctx.translate(-roofPivotX, -roofPivotY);
+            const roofWidth = width * 0.75;
+            ctx.fillStyle = '#52525b'; // neutral-500
+            ctx.beginPath();
+            ctx.arc(width/2, roofPivotY, roofWidth/2, Math.PI, 2*Math.PI);
+            ctx.closePath();
+            ctx.fill();
+            if (state.roof.angle === 0) {
+                const electrodeWidth = width * 0.04;
+                const electrodeHeight = height * 0.5;
+                const electrodeTopY = roofPivotY - electrodeHeight * 0.4;
+                const electrodeY = electrodeTopY + state.electrodes.y * (height * 0.3);
+                for (let i = 0; i < 3; i++) {
+                    ctx.fillStyle = '#27272a'; // neutral-800
+                    const x = width * (0.35 + i * 0.15);
+                    ctx.fillRect(x - electrodeWidth / 2, electrodeY, electrodeWidth, electrodeHeight);
+                }
+            }
+            ctx.restore();
+        }
+        
+        function drawArcs(width, height) {
+            if (state.phase !== 'melting' || state.power < 10) return;
+            ctx.save();
+            ctx.translate(width / 2, height * 0.95);
+            ctx.rotate(state.furnace.tilt);
+            ctx.translate(-width / 2, -height * 0.95);
+            const poolBottomY = height * 0.9;
+            const moltenTop = poolBottomY - (height * 0.4) * state.molten.steelLevel - (height * 0.05) * state.molten.slagLevel;
+            const scrapTop = moltenTop - (height * 0.5 * state.scrap.level);
+            const targetY = Math.min(moltenTop, scrapTop);
+            const electrodeHeight = height * 0.5;
+            const electrodeTopY = height * 0.35 - electrodeHeight * 0.4;
+            const electrodeTipY = electrodeTopY + state.electrodes.y * (height * 0.3) + electrodeHeight;
+            for (let i = 0; i < 3; i++) {
+                const x = width * (0.35 + i * 0.15);
+                ctx.beginPath();
+                ctx.moveTo(x, electrodeTipY);
+                const flicker = (Math.random() - 0.5) * (width * 0.1);
+                ctx.lineTo(x + flicker, targetY);
+                const intensity = state.power / 120;
+                ctx.lineWidth = 2 + Math.random() * 4 * intensity;
+                ctx.strokeStyle = `rgba(255, 255, 255, ${0.5 + Math.random() * 0.5})`;
+                ctx.stroke();
+                ctx.globalCompositeOperation = 'lighter';
+                ctx.beginPath();
+                ctx.arc(x + flicker, targetY, 10 + Math.random() * 20 * intensity, 0, 2 * Math.PI);
+                ctx.fillStyle = `rgba(173, 216, 230, ${0.2 * intensity})`;
+                ctx.fill();
+                ctx.globalCompositeOperation = 'source-over';
+            }
+            ctx.restore();
+        }
+        
+        function drawSparks(width, height) {
+            if (state.phase !== 'melting' || state.power < 10) return;
+            ctx.save();
+            ctx.translate(width / 2, height * 0.95);
+            ctx.rotate(state.furnace.tilt);
+            ctx.translate(-width / 2, -height * 0.95);
+            const poolBottomY = height * 0.9;
+            const moltenTop = poolBottomY - (height * 0.4) * state.molten.steelLevel - (height * 0.05) * state.molten.slagLevel;
+            const intensity = state.power / 120;
+            if (Math.random() < 0.5 * intensity) {
+                state.sparks.push({
+                    x: width/2 + (Math.random() - 0.5) * (width * 0.4),
+                    y: moltenTop,
+                    vx: (Math.random() - 0.5) * 4,
+                    vy: -(Math.random() * 5 + 2),
+                    life: 100
+                });
+            }
+            for (let i = state.sparks.length - 1; i >= 0; i--) {
+                const s = state.sparks[i];
+                s.x += s.vx; s.y += s.vy; s.vy += 0.1; s.life--;
+                if (s.life <= 0) { state.sparks.splice(i, 1); }
+                else {
+                    ctx.fillStyle = `rgba(255, 190, 50, ${s.life / 100})`;
+                    ctx.beginPath(); ctx.arc(s.x, s.y, 2, 0, Math.PI * 2); ctx.fill();
+                }
+            }
+            ctx.restore();
+        }
+
+        function drawTapStream(width, height) {
+            if (state.phase !== 'tapping') return;
+            ctx.save();
+            const spoutX = width * 0.175;
+            const spoutY = height * 0.95 + ((height * 0.35 + height * 0.6 * 0.2) - height * 0.95);
+            ctx.fillStyle = 'orange';
+            ctx.beginPath();
+            ctx.moveTo(spoutX, spoutY);
+            ctx.bezierCurveTo(spoutX - 20, spoutY + 50, spoutX - 30, spoutY + 150, spoutX - 40, height + 50);
+            ctx.bezierCurveTo(spoutX + 10, spoutY + 150, spoutX, spoutY + 50, spoutX + 20, spoutY);
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+        }
+
+        // --- Simulation Update Logic (with new phase handling) ---
+        function update(dt) {
+            const ease = 0.05;
+            state.roof.angle += (state.roof.targetAngle - state.roof.angle) * ease;
+            state.electrodes.y += (state.electrodes.targetY - state.electrodes.y) * ease;
+            state.furnace.tilt += (state.furnace.targetTilt - state.furnace.tilt) * ease;
+            
+            switch(state.phase) {
+                case 'charging':
+                    if (Math.abs(state.roof.angle - state.roof.targetAngle) < 0.01) {
+                         state.scrap.level += 0.01;
+                         if (state.scrap.level >= 1) {
+                             state.scrap.level = 1;
+                             state.roof.targetAngle = 0;
+                             state.phase = 'charged_closing_roof';
+                             logMessage('Charge complete. Closing roof.');
+                         }
+                    }
+                    break;
+                case 'charged_closing_roof':
+                     if (Math.abs(state.roof.angle - state.roof.targetAngle) < 0.01) {
+                         state.phase = 'charged';
+                         statusText.textContent = 'CHARGED - READY TO MELT';
+                         logMessage('Roof closed. Ready for melting.');
+                         updateButtons();
+                     }
+                    break;
+                case 'melting':
+                    if (state.power > 0) state.temperature += (state.power / 120) * 0.5;
+                    else state.temperature -= 0.1;
+                    state.temperature = Math.max(25, state.temperature);
+                    if (state.temperature > MELT_TEMP && state.scrap.level > 0) {
+                        const meltRate = (state.power / 120) * 0.001;
+                        state.scrap.level -= meltRate;
+                        state.molten.steelLevel += meltRate * 0.9;
+                        state.molten.slagLevel += meltRate * 0.1;
+                    }
+                    state.scrap.level = Math.max(0, state.scrap.level);
+                    state.molten.steelLevel = Math.min(1, state.molten.steelLevel);
+                    state.molten.slagLevel = Math.min(1, state.molten.slagLevel);
+                    state.meltProgress = (1 - state.scrap.level) * 100;
+                    if (state.scrap.level <= 0 && state.temperature >= MAX_TEMP) {
+                        state.temperature = MAX_TEMP;
+                        state.meltProgress = 100;
+                        state.phase = 'ready_to_tap';
+                        state.electrodes.targetY = 0;
+                        powerSlider.value = 0;
+                        state.power = 0;
+                        statusText.textContent = 'READY TO TAP';
+                        state.heatEndTime = new Date();
+                        logMessage(`Melt complete. Steel at ${MAX_TEMP}°C.`);
+                        updateButtons();
+                    }
+                    break;
+                case 'tapping':
+                    if (Math.abs(state.furnace.tilt - state.furnace.targetTilt) < 0.01) {
+                        state.molten.steelLevel -= 0.005;
+                        if (state.molten.steelLevel <= 0) {
+                            state.molten.steelLevel = 0;
+                            state.molten.slagLevel = 0;
+                            state.phase = 'tapped_tilting_back';
+                            state.furnace.targetTilt = 0;
+                            logMessage('Tap complete. Tilting back.');
+                        }
+                    }
+                    break;
+                case 'tapped_tilting_back':
+                    if (Math.abs(state.furnace.tilt - state.furnace.targetTilt) < 0.01) {
+                        state.phase = 'tapped';
+                        statusText.textContent = 'TAPPED - READY FOR NEXT CYCLE';
+                        logMessage('Furnace empty. Ready for new charge.');
+                        updateButtons();
+                    }
+                    break;
+            }
+        }
+
+        // --- Main Animation Loop ---
+        let lastTime = 0;
+        function animate(timestamp) {
+            const dt = timestamp - lastTime;
+            lastTime = timestamp;
+            if (canvas.width !== parent.clientWidth || canvas.height !== parent.clientHeight) {
+                canvas.width = parent.clientWidth;
+                canvas.height = parent.clientHeight;
+            }
+            const { width, height } = canvas;
+            update(dt);
+            ctx.fillStyle = '#1f2937';
+            ctx.fillRect(0, 0, width, height);
+            drawFurnace(width, height);
+            drawMoltenPool(width, height);
+            drawScrap(width, height);
+            drawTapStream(width, height);
+            drawSparks(width, height);
+            drawArcs(width, height);
+            drawRoofAndElectrodes(width, height);
+            tempDisplay.textContent = `${Math.round(state.temperature)} °C`;
+            powerDisplay.textContent = `${state.power} MW`;
+            progressDisplay.textContent = `${Math.round(state.meltProgress)} %`;
+            updateStatusLights();
+            requestAnimationFrame(animate);
+        }
+
+        // --- Event Listeners ---
+        chargeBtn.addEventListener('click', () => {
+            if (chargeBtn.classList.contains('disabled')) return;
+            generateScrapParticles();
+            state.phase = 'charging';
+            state.roof.targetAngle = -Math.PI / 4;
+            statusText.textContent = 'CHARGING';
+            logMessage(`Charging furnace with ${state.scrap.recipeName}.`);
+            updateButtons();
+        });
+
+        meltBtn.addEventListener('click', () => {
+            if (meltBtn.classList.contains('disabled')) return;
+            state.phase = 'melting';
+            state.electrodes.targetY = 1;
+            state.heatStartTime = new Date();
+            statusText.textContent = 'MELTING';
+            logMessage('Lowering electrodes. Melting cycle initiated.');
+            updateButtons();
+        });
+
+        tapBtn.addEventListener('click', () => {
+            if (tapBtn.classList.contains('disabled')) return;
+            state.phase = 'tapping';
+            state.furnace.targetTilt = Math.PI / 8;
+            statusText.textContent = 'TAPPING';
+            logMessage('Tapping steel...');
+            updateButtons();
+        });
+
+        resetBtn.addEventListener('click', () => {
+            state = {
+                phase: 'idle', temperature: 25, power: 0,
+                scrap: { level: 0, particles: [], recipe: null, recipeName: 'Standard Mix' },
+                molten: { steelLevel: 0, slagLevel: 0 },
+                electrodes: { y: 0, targetY: 0 },
+                roof: { angle: 0, targetAngle: 0 },
+                furnace: { tilt: 0, targetTilt: 0 },
+                sparks: [], meltProgress: 0, heatStartTime: null, heatEndTime: null
+            };
+            powerSlider.value = 0;
+            statusText.textContent = 'STANDBY';
+            logEl.innerHTML = '<p>> System Initialized.</p>';
+            recipeDisplay.innerHTML = '';
+            steelGradeInput.value = '';
+            updateButtons();
+        });
+        
+        powerSlider.addEventListener('input', (e) => { state.power = parseInt(e.target.value); });
+
+        // --- Gemini Feature Event Listeners ---
+        generateRecipeBtn.addEventListener('click', async () => {
+            if (generateRecipeBtn.classList.contains('disabled')) return;
+            const steelGrade = steelGradeInput.value;
+            if (!steelGrade) {
+                logMessage("Please enter a desired steel grade.");
+                return;
+            }
+
+            logMessage(`✨ Calling Gemini to generate recipe for: ${steelGrade}...`);
+            recipeDisplay.innerHTML = `<div class="flex items-center gap-2"><div class="spinner w-4 h-4"></div><span>Generating...</span></div>`;
+            generateRecipeBtn.classList.add('disabled');
+            
+            const prompt = `You are a metallurgist creating a scrap recipe for an Electric Arc Furnace. Generate a plausible recipe to produce "${steelGrade}". Provide a list of 3-5 common scrap types (like 'shredded scrap', 'heavy melt', 'pig iron', 'bundles', 'turnings') and their percentage in the mix. The percentages must add up to 100.`;
+            const payload = {
+                contents: [{ role: "user", parts: [{ text: prompt }] }],
+                generationConfig: {
+                    responseMimeType: "application/json",
+                    responseSchema: {
+                        type: "OBJECT",
+                        properties: {
+                            recipe: {
+                                type: "ARRAY",
+                                items: {
+                                    type: "OBJECT",
+                                    properties: {
+                                        scrap_type: { type: "STRING" },
+                                        percentage: { type: "NUMBER" }
+                                    },
+                                    required: ["scrap_type", "percentage"]
+                                }
+                            }
+                        },
+                        required: ["recipe"]
+                    }
+                }
+            };
+
+            try {
+                const responseText = await callGeminiAPI(payload);
+                const responseJson = JSON.parse(responseText);
+                state.scrap.recipe = responseJson.recipe;
+                state.scrap.recipeName = `${steelGrade} Mix`;
+                logMessage("✨ AI recipe received successfully!");
+                let recipeHtml = '<strong>Generated Recipe:</strong><ul>';
+                responseJson.recipe.forEach(item => {
+                    recipeHtml += `<li class="ml-2">- ${item.scrap_type}: ${item.percentage}%</li>`;
+                });
+                recipeHtml += '</ul>';
+                recipeDisplay.innerHTML = recipeHtml;
+            } catch (error) {
+                logMessage("Failed to generate AI recipe.");
+                recipeDisplay.innerHTML = `<span class="text-red-400">Error generating recipe.</span>`;
+            } finally {
+                generateRecipeBtn.classList.remove('disabled');
+            }
+        });
+
+        generateReportBtn.addEventListener('click', async () => {
+            if (generateReportBtn.classList.contains('disabled')) return;
+
+            reportModal.classList.add('visible');
+            modalBody.innerHTML = '<div class="flex flex-col items-center gap-4"><div class="spinner"></div><p>Generating AI Report...</p></div>';
+
+            const durationMs = state.heatEndTime - state.heatStartTime;
+            const durationMinutes = Math.round(durationMs / 60000);
+            const recipeSummary = state.scrap.recipe ? state.scrap.recipe.map(i => `${i.scrap_type} (${i.percentage}%)`).join(', ') : 'Standard Mix';
+
+            const prompt = `You are a steel plant operations manager. Write a concise "End-of-Heat Report" for a shift handover based on the following data. Be professional and brief.
+            - Heat Objective: Produce ${state.scrap.recipeName}
+            - Scrap Recipe Used: ${recipeSummary}
+            - Melt Cycle Duration: ${durationMinutes} minutes
+            - Final Tapping Temperature: ${Math.round(state.temperature)}°C
+            - Average Power Applied (approximate): ${Math.round(powerSlider.value)} MW
+            
+            Structure the report with a summary, key metrics, and one or two brief observations or recommendations.`;
+
+            const payload = { contents: [{ role: "user", parts: [{ text: prompt }] }] };
+
+            try {
+                const reportText = await callGeminiAPI(payload);
+                modalBody.innerHTML = `<div class="prose prose-invert text-gray-300 whitespace-pre-wrap">${reportText}</div>`;
+            } catch (error) {
+                modalBody.innerHTML = `<p class="text-red-400">Failed to generate report. Please try again.</p>`;
+            }
+        });
+
+        closeModalBtn.addEventListener('click', () => {
+            reportModal.classList.remove('visible');
+        });
+
+        // --- Initialization ---
+        function init() {
+            logMessage("US Steel EAF Simulation v2.1 Ready.");
+            updateButtons();
+            updateStatusLights();
+            requestAnimationFrame(animate);
+        }
+
+        window.onload = init;
+        window.onresize = () => {
+            canvas.width = parent.clientWidth;
+            canvas.height = parent.clientHeight;
+        };
+
+    </script>
+</body>
+</html>
